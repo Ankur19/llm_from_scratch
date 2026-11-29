@@ -1,3 +1,4 @@
 github-ssh*
 *.h5
 model/__pycache__/
+*.pt

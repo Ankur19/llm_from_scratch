@@ -32,7 +32,7 @@ n_embed = 128
 n_blocks = 1
 # --- Other
 train_path, eval_path = "pile_train.h5", "pile_dev.h5"
-model_out_path = "transformer_weights.pt"
+model_out_path = "./transformer_weights.pt"
 batch_size = 8
 grad_accum = 8
 train_steps = 20000
@@ -141,7 +141,8 @@ def save_checkpoint(model, optimizer, device, step, train_loss, dev_loss, losses
             }
 
     with tempfile.NamedTemporaryFile(
-            prefix=f".{os.path.basename(save_path)}.{int(time.time())}.",
+            dir=".",
+            prefix=f"{os.path.basename(save_path)}.{int(time.time())}.",
             suffix=".tmp",
             delete=False,
             ) as tmp_file:
