@@ -43,6 +43,9 @@ class Transformer(nn.Module):
 
         # Use same weights for lm_head and embedding.token_embedding. Decreases tunable parameters in the embedding space
         # so that we can scale up tunable parameters in the Transformer Block.
+        # Before tying weights we need to initialize the weights in embedding with std 0.02 so that they don't blow up in lm_head
+        nn.init.normal_(self.embedding.token_embedding.weight, mean=0.0, std=0.02)
+        nn.init.normal_(self.embedding.position_embedding.weight, mean=0.0, std=0.02)
         self.lm_head.weight = self.embedding.token_embedding.weight
 
     def forward(self, idx: torch.Tensor, targets: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor | None]:
@@ -66,4 +69,29 @@ class Transformer(nn.Module):
             loss = F.cross_entropy(flat_logits, targets)
 
         return x, loss
+
+    @torch.no_grad()
+    def generate(self, idx: torch.Tensor, max_new_tokens: int, temperature: float = 1, top_k: int | None = None):
+
+        for _ in range(max_new_tokens):
+
+            tok = idx[:, -self.context_length:]
+
+            logits, _ = self(tok)
+
+            logits = logits[:, -1, :] / temperature
+
+            if top_k is not None:
+                # returns the top K values in logits (descending order)
+                v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
+                # gets the cutoff logit value from the descending values list and replaces any value less than that with -inf
+                logits[logits < v[:, -1:]] = float("-inf")
+
+            probs = F.softmax(logits, dim=-1)
+            next_tok = nn.multinomial(probs, num_samples=1)
+
+            idx = torch.cat((idx, next_tok), dim=1)
+
+        return idx
+
 
