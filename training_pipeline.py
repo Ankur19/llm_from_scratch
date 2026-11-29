@@ -29,7 +29,7 @@ vocab_size = 50304
 context_length = 128
 n_heads = 8
 n_embed = 128
-n_blocks = 1
+n_blocks = 6
 # --- Other
 train_path, eval_path = "pile_train.h5", "pile_dev.h5"
 model_out_path = "./transformer_weights.pt"

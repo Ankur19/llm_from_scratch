@@ -41,6 +41,10 @@ class Transformer(nn.Module):
 
         self.lm_head = nn.Linear(n_embed, vocab_size)
 
+        # Use same weights for lm_head and embedding.token_embedding. Decreases tunable parameters in the embedding space
+        # so that we can scale up tunable parameters in the Transformer Block.
+        self.lm_head.weight = self.embedding.token_embedding.weight
+
     def forward(self, idx: torch.Tensor, targets: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor | None]:
         x = self.embedding(idx)
 
