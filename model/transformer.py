@@ -71,7 +71,7 @@ class Transformer(nn.Module):
         return x, loss
 
     @torch.no_grad()
-    def generate(self, idx: torch.Tensor, max_new_tokens: int, temperature: float = 1, top_k: int | None = None):
+    def generate(self, idx: torch.Tensor, max_new_tokens: int, temperature: float = 1, top_k: int | None = None) -> torch.Tensor:
 
         for _ in range(max_new_tokens):
 
@@ -88,7 +88,7 @@ class Transformer(nn.Module):
                 logits[logits < v[:, -1:]] = float("-inf")
 
             probs = F.softmax(logits, dim=-1)
-            next_tok = nn.multinomial(probs, num_samples=1)
+            next_tok = torch.multinomial(probs, num_samples=1)
 
             idx = torch.cat((idx, next_tok), dim=1)
 
