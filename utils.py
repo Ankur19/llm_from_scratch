@@ -1,8 +1,8 @@
 import torch
+import tiktoken
 
 def load_checkpoint(path: str, device: str) -> dict[str, Any]:
     return torch.load(path, map_location=torch.device(device), weights_only=False)
-
 
 def save_checkpoint(model, optimizer, device, step, train_loss, dev_loss, losses, save_path):
 
@@ -34,4 +34,6 @@ def save_checkpoint(model, optimizer, device, step, train_loss, dev_loss, losses
                 os.remove(tmp_path)
             raise
 
+def tokenizer() -> tiktoken.Encoding:
+    return tiktoken.get_encoding("r50k_base")
 
