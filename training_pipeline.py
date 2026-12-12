@@ -78,9 +78,9 @@ def estimate_loss(model: Transformer, device: str, steps: int) -> dict[str, floa
     out = {}
     model.eval()
 
-    for p in [train_path, eval_path]:
+    for p in [config.train_path, config.eval_path]:
 
-        b_iter = batch_iterator(p, batch_size, context_length, device, int(np.random.randint(0, 2**31-1)))
+        b_iter = batch_iterator(p, config.batch_size, config.context_length, device, int(np.random.randint(0, 2**31-1)))
 
         losses_eval = []
 
@@ -92,7 +92,7 @@ def estimate_loss(model: Transformer, device: str, steps: int) -> dict[str, floa
                 losses_eval.append(float(loss.item()))
             except StopIteration:
                 break
-        split = "train" if p==train_path else "eval"
+        split = "train" if p==config.train_path else "eval"
 
         out[split] = float(np.mean(losses_eval)) if losses_eval else float("nan")
 
@@ -194,7 +194,7 @@ def main() -> None:
             losses.append(step_loss)
 
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=config.grad_clip)
-            lr = get_lr(step)
+            lr = get_lr(step, config.warmup_steps)
             for group in optimizer.param_groups:
                 group["lr"] = lr
             optimizer.step()

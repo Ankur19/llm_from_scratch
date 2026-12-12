@@ -1,10 +1,12 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import config
 
 from model.mlp import MLP
 from model.attention import MultiHeadAttention
 from model.embedding import Embedding
+
 
 class Block(nn.Module):
 
@@ -89,6 +91,9 @@ class Transformer(nn.Module):
 
             probs = F.softmax(logits, dim=-1)
             next_tok = torch.multinomial(probs, num_samples=1)
+
+            if next_tok.item() == config.EOT_ID:
+                break
 
             idx = torch.cat((idx, next_tok), dim=1)
 
