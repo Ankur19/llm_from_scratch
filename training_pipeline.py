@@ -18,37 +18,11 @@ import tqdm
 import contextlib
 import tempfile
 import time
+import config
+import math
 
 from collections.abc import Iterator
 from model.transformer import Transformer
-
-
-# Variables necessary for running the training pipeline
-# --- From model
-vocab_size = 50304
-context_length = 128
-n_heads = 8
-n_embed = 128
-n_blocks = 6
-# --- Other
-train_path, eval_path = "pile_train.h5", "pile_dev.h5"
-model_out_path = "./transformer_weights.pt"
-batch_size = 8
-grad_accum = 8
-train_steps = 20000
-eval_steps = 1000
-eval_iters = 100
-
-learning_rate = 5e-4
-optimizer = "adamw"
-lr_schedule = "cosine"
-min_lr = 5e-05
-weight_decay = 0.1
-decay_step = 16000
-grad_clip = 1.0
-
-
-seed = 123
 
 def batch_iterator(data_path: str,
                    batch_size: int,
@@ -139,27 +113,36 @@ def save_checkpoint(model, optimizer, device, step, train_loss, dev_loss, losses
             'pytorch_version': torch.__version__,
             'current_lr': optimizer.param_groups[0]["lr"]
             }
+    target_dir = os.path.dirname(save_path) or "."
+    os.makedirs(target_dir, exist_ok=True)
 
     with tempfile.NamedTemporaryFile(
-            dir=".",
-            prefix=f"{os.path.basename(save_path)}.{int(time.time())}.",
-            suffix=".tmp",
-            delete=False,
-            ) as tmp_file:
+        dir=target_dir,
+        prefix=f".{os.path.basename(save_path)}.{int(time.time())}.",
+        suffix=".tmp",
+        delete=False,
+    ) as tmp_file:
         tmp_path = tmp_file.name
 
-        try:
-            torch.save(payload, tmp_path)
-            os.replace(tmp_path, save_path)
-        except Exception:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-            raise
+    try:
+        torch.save(payload, tmp_path)
+        os.replace(tmp_path, save_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        raise
 
+def get_lr(step: int, warmup_steps: int = 500) -> float:
+    max_lr = config.learning_rate
+    min_lr = config.min_lr  # e.g. 3e-5 (0.1 * max_lr)
+    if step < warmup_steps:
+        return max_lr * (step + 1) / warmup_steps
+    progress = min(1.0, (step - warmup_steps) / max(1, config.train_steps - warmup_steps))
+    return min_lr + 0.5 * (max_lr - min_lr) * (1.0 + math.cos(math.pi * progress))
 
 def main() -> None:
-    torch.manual_seed(seed)
-    np.random.seed(seed)
+    torch.manual_seed(config.seed)
+    np.random.seed(config.seed)
     
     # I have either cpu or xpu
     device = "xpu" if torch.xpu.is_available() else "cpu"
@@ -174,16 +157,23 @@ def main() -> None:
 
     print("using device: ", device)
 
-    model = Transformer(n_embed, n_heads, context_length, vocab_size, n_blocks).to(device)
+    model = Transformer(config.n_embed, config.n_heads, config.context_length, config.vocab_size, config.n_blocks).to(device)
+    
+    decay = [p for p in model.parameters() if p.requires_grad and p.dim() >= 2]
+    no_decay = [p for p in model.parameters() if p.requires_grad and p.dim() < 2]
+    optimizer = torch.optim.AdamW(
+        [{"params": decay, "weight_decay": config.weight_decay},
+         {"params": no_decay, "weight_decay": 0.0}],
+        lr=config.learning_rate,
+        betas=(0.9, 0.95),
+    )
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate)
-
-    b_iterator = batch_iterator(train_path, batch_size, context_length, device, seed)
+    b_iterator = batch_iterator(config.train_path, config.batch_size, config.context_length, device, config.seed)
 
     losses: list[float] = []
     start_step = 0
 
-    pbar = tqdm.tqdm(range(start_step, train_steps))
+    pbar = tqdm.tqdm(range(start_step, config.train_steps))
 
     last_completed_step = 0
 
@@ -193,30 +183,32 @@ def main() -> None:
 
             optimizer.zero_grad(set_to_none=True)
             step_loss = 0.0
-            for _ in range(grad_accum):
+            for _ in range(config.grad_accum):
                 xb, yb = next(b_iterator)
                 with autocast_ctx():
                     _, loss = model(xb, yb)
-                    loss = loss/grad_accum
+                    loss = loss/config.grad_accum
                 loss.backward()
                 step_loss+=float(loss.item())
 
             losses.append(step_loss)
 
-            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=grad_clip)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=config.grad_clip)
+            lr = get_lr(step)
+            for group in optimizer.param_groups:
+                group["lr"] = lr
             optimizer.step()
 
-            if step % eval_steps == 0:
-                eval_losses = estimate_loss(model, device, eval_iters)
+            if step % config.eval_steps == 0:
+                eval_losses = estimate_loss(model, device, config.eval_iters)
 
                 train_loss = eval_losses["train"]
                 eval_loss = eval_losses["eval"]
 
-                print(f"Step: {step}, Train loss: {train_loss}, Eval loss: {eval_loss}")
+                if step > 0:
+                    save_checkpoint(model, optimizer, device, step, train_loss, eval_loss, losses, config.model_out_path)
 
-            if step == decay_step:
-                for group in optimizer.param_groups:
-                    group["lr"] = min_lr
+                print(f"Step: {step}, Train loss: {train_loss}, Eval loss: {eval_loss}")
 
             last_completed_step = step
         
@@ -228,8 +220,7 @@ def main() -> None:
     train_loss = eval_loss["train"]
     dev_loss = eval_loss["eval"]
 
-    save_checkpoint(model, optimizer, device, last_completed_step, train_loss, dev_loss, losses, model_out_path)
-
+    save_checkpoint(model, optimizer, device, last_completed_step, train_loss, dev_loss, losses, config.model_out_path)
 
 if __name__=="__main__":
     main()
