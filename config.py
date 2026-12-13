@@ -15,7 +15,7 @@ train_path, eval_path = "pile_train.h5", "pile_dev.h5"
 model_out_path = "./transformer_weights.pt"
 batch_size = 4
 grad_accum = 16
-train_steps = 20
+train_steps = 20000
 eval_steps = 1000
 eval_iters = 100
 

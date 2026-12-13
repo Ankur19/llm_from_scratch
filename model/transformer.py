@@ -14,7 +14,7 @@ class Block(nn.Module):
 
         super().__init__()
         self.ln1 = nn.LayerNorm(n_embed)
-        self.attn = MultiHeadAttention(n_embed, n_heads, context_length)
+        self.attn = MultiHeadAttention(n_embed, n_heads, context_length, use_sdpa=True)
         self.ln2 = nn.LayerNorm(n_embed)
         self.mlp = MLP(n_embed)
 

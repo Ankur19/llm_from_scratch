@@ -39,14 +39,33 @@ class Head(nn.Module):
 
 class MultiHeadAttention(nn.Module):
 
-    def __init__(self, n_embed: int, n_heads:int, context_length: int) -> None:
+    def __init__(self, n_embed: int, n_heads:int, context_length: int, use_sdpa: bool = False) -> None:
 
         super().__init__()
-
-        self.heads = nn.ModuleList([Head(n_embed, n_embed // n_heads, context_length) for _ in range(n_heads)])
+        
+        assert n_embed % n_heads == 0
+        self.n_heads = n_heads
+        self.head_dim = n_embed // n_heads
+        self.use_sdpa = use_sdpa
+        
+        if use_sdpa:
+            self.qkv = nn.Linear(n_embed, 3 * n_embed, bias=False)
+        else:
+            self.heads = nn.ModuleList([Head(n_embed, n_embed // n_heads, context_length) for _ in range(n_heads)])
+        
         self.proj = nn.Linear(n_embed, n_embed)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.use_sdpa:
+            B, T, C = x.shape
+            q, k, v = self.qkv(x).chunk(3, dim=-1)
+
+            q = q.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+            k = k.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+            v = v.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+            out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+            out = out.transpose(1, 2).contiguous().view(B, T, C)
+            return self.proj(out)
 
         x = torch.cat([h(x) for h in self.heads], dim=-1)
         x = self.proj(x)
