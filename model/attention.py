@@ -50,6 +50,8 @@ class MultiHeadAttention(nn.Module):
         
         if use_sdpa:
             self.qkv = nn.Linear(n_embed, 3 * n_embed, bias=False)
+            self.q_norm = nn.RMSNorm(self.head_dim)
+            self.k_norm = nn.RMSNorm(self.head_dim)
         else:
             self.heads = nn.ModuleList([Head(n_embed, n_embed // n_heads, context_length) for _ in range(n_heads)])
         
@@ -63,6 +65,11 @@ class MultiHeadAttention(nn.Module):
             q = q.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
             k = k.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
             v = v.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+            
+            # fixes exploding weights
+            q = self.q_norm(q)
+            k = self.k_norm(k)
+
             out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
             out = out.transpose(1, 2).contiguous().view(B, T, C)
             return self.proj(out)
