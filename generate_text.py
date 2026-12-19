@@ -10,14 +10,6 @@ import config
 from model.transformer import Transformer
 
 
-
-vocab_size = 50304
-context_length = 128
-n_heads = 8
-n_embed = 128
-n_blocks = 6
-
-
 def tokenizer() -> tiktoken.Encoding:
     return tiktoken.get_encoding("r50k_base")
 
@@ -44,7 +36,7 @@ def main() -> None:
         sft_weights = load_checkpoint(args.sft_weights_path, args.device)
         state_dict = sft_weights["model_state_dict"]
 
-    model = Transformer(n_embed, n_heads, context_length, vocab_size, n_blocks).to(args.device)
+    model = Transformer(config.n_embed, config.n_heads, config.context_length, config.vocab_size, config.n_blocks).to(args.device)
 
     model.load_state_dict(state_dict)
     model.eval()

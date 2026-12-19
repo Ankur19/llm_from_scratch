@@ -66,12 +66,15 @@ def main():
     random.seed(config.seed)
     np.random.seed(config.seed)
     torch.manual_seed(config.seed)
-
-    ckpt = load_checkpoint(config.model_out_path, device)
+    
+    # load into cpu and then later after applying to model, delete
+    ckpt = load_checkpoint(config.model_out_path, "cpu")
 
     model = Transformer(config.n_embed, config.n_heads, config.context_length, config.vocab_size, config.n_blocks).to(device)
 
     model.load_state_dict(ckpt["model_state_dict"])
+
+    del ckpt
 
     model.train()
 
@@ -101,9 +104,9 @@ def main():
             break
 
         optimizer.zero_grad(set_to_none=True)
-
-        logits, _ = model(tk[:, :-1])
-        loss = sft_loss(logits, tk, mk)
+        with torch.autocast(device_type=device, dtype=torch.bfloat16):
+            logits, _ = model(tk[:, :-1])
+            loss = sft_loss(logits, tk, mk)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         optimizer.step()
