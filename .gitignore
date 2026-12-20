@@ -2,3 +2,4 @@ github-ssh*
 *.h5
 *__pycache__*
 *.pt
+*.jsonl
