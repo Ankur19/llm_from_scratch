@@ -25,6 +25,8 @@ weight_decay = 0.1
 grad_clip = 1.0
 warmup_steps=1000
 
+# sft
+sft_weights_file = "sft_weights.pt"
 
 seed = 123
 

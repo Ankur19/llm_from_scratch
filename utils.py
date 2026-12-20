@@ -1,5 +1,27 @@
 import torch
 import tiktoken
+import os
+
+import config
+from model.transformer import Transformer
+
+def load_model_from_repo(device: str) -> Transformer:
+    try:
+
+        model = Transformer(config.n_embed, config.n_heads, config.context_length, config.vocab_size, config.n_blocks).to(device)
+
+        if os.path.isfile(config.sft_weights_file):
+            m = load_checkpoint(config.sft_weights_file, "cpu")
+        else:
+            m = load_checkpoint(config.model_out_path, "cpu")
+
+        model.load_state_dict(m["model_state_dict"])
+        del m
+
+        return model
+    except Exception:
+        raise
+
 
 def load_checkpoint(path: str, device: str) -> dict[str, Any]:
     return torch.load(path, map_location=torch.device(device), weights_only=False)
