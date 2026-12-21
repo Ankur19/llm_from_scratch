@@ -59,3 +59,26 @@ def save_checkpoint(model, optimizer, device, step, train_loss, dev_loss, losses
 def tokenizer() -> tiktoken.Encoding:
     return tiktoken.get_encoding("r50k_base")
 
+def encode_chat(ex: list[dict]) -> tuple[list[int], list[int]]:
+    ids: list[int] = []
+    mask: list[int] = []
+
+    tok = tokenizer()
+
+    for m in ex:
+        role = m["role"]
+
+        header_idx = tok.encode_ordinary(config.role_map[role])
+        ids.extend(header_idx)
+        mask.extend([0] * len(header_idx))
+
+        if len(m["content"]) > 0:
+            content_idxs = tok.encode_ordinary(m["content"])
+            is_answer = role == "assistant"
+            ids.extend(content_idxs)
+            mask.extend([1 if is_answer else 0] * len(content_idxs))
+
+            ids.append(config.EOT_ID)
+            mask.append(1 if is_answer else 0)
+    
+    return ids, mask
