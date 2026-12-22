@@ -17,6 +17,8 @@ num_epochs = 2
 train_file = "./preferences.jsonl"
 test_file = "./preferences_test.jsonl"
 
+eval_iters = 50
+
 def encode_preference_pair(
     prompt: str,
     chosen: str,
@@ -107,6 +109,19 @@ def dpo_loss(model, ref_model, c_ids, c_mk, r_ids, r_mk, beta: float = 0.1):
 
     return loss, acc
 
+@torch.no_grad()
+def estimate_dpo_loss(model, ref_model, eval_it, device: str, beta: float, eval_iters: int = 20):
+    model.eval()
+    losses, accs = [], []
+    for _ in range(eval_iters):
+        c_ids, c_mk, r_ids, r_mk, _ = next(eval_it)
+        with torch.autocast(device_type=device, dtype=torch.bfloat16):
+            loss, acc = dpo_loss(model, ref_model, c_ids, c_mk, r_ids, r_mk, beta=beta)
+        losses.append(loss.item())
+        accs.append(acc.item())
+    model.train()
+    return float(np.mean(losses)), float(np.mean(accs))
+
 def main():
 
     device = "xpu"
@@ -117,12 +132,13 @@ def main():
     model = utils.load_model_from_repo(device).train()
 
     decay = [p for p in model.parameters() if p.requires_grad and p.dim() >= 2]
-    no_decay = [p for p in mode.parameters() if p.requires_grad and p.dim() < 2]
+    no_decay = [p for p in model.parameters() if p.requires_grad and p.dim() < 2]
 
-    optimizer = torch.optim.AdamW([{"params": decay, "weight_decay": 0.01}, {"params": no_decay, "weight_decay": 0.0}], lr=dpo_lr, betas=(0.0, 0.95))
+    optimizer = torch.optim.AdamW([{"params": decay, "weight_decay": 0.01}, {"params": no_decay, "weight_decay": 0.0}], lr=dpo_lr, betas=(0.9, 0.95))
 
     it = batch_iterator(train_file, batch_size, config.context_length, device)
-
+    eval_it = batch_iterator(test_file, batch_size, config.context_length, device)
+    best_eval_loss = float("inf")
     step = 0
 
     while True:
@@ -142,13 +158,18 @@ def main():
         optimizer.step()
 
         if step % 50 == 0:
-            print(f"epoch {epoch} | step {step} | loss {step_loss:.4f} | acc {step_acc:.2%}")
+            eval_loss, eval_acc = estimate_dpo_loss(model, ref_model, eval_it, device, beta=beta)
+            print(
+                f"epoch {epoch} | step {step} | "
+                f"train {step_loss:.4f} ({step_acc:.1%}) | "
+                f"eval {eval_loss:.4f} ({eval_acc:.1%})"
+            )
+            if eval_loss < best_eval_loss:
+                best_eval_loss = eval_loss
+                torch.save({"model_state_dict": model.state_dict()}, "best_dpo_weights.pt")
         if epoch >= num_epochs:
             break
         step += 1
-
-    torch.save({"model_state_dict": model.state_dict()}, "dpo_weights.pt")
-
 
 if __name__=="__main__":
     main()
