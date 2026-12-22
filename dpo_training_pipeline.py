@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from collections.abc import Iterator
 import json
 import numpy as np
@@ -8,6 +9,13 @@ import config
 import utils
 from model.transformer import Transformer
 
+dpo_lr = 2e-6
+beta = 0.1
+batch_size = 4
+grad_accum=4
+num_epochs = 2
+train_file = "./preferences.jsonl"
+test_file = "./preferences_test.jsonl"
 
 def encode_preference_pair(
     prompt: str,
@@ -60,25 +68,86 @@ def batch_iterator(path: str, batch_size: int, max_len: int, device: str) -> Ite
     with open(path, "r") as f:
         rows = [json.loads(line) for line in f if line.strip()]
 
+    pairs = [p for r in rows if (p := encode_preference_pair(r["prompt"], r["chosen"], r["rejected"], max_len)) is not None]
+
     rng = np.random.default_rng(config.seed)
 
+    epoch = 0
     while True:
-        idxs = np.arange(len(rows))
+        idxs = np.arange(len(pairs))
         rng.shuffle(idxs)
 
         for s in range(0, len(idxs) - batch_size + 1, batch_size):
-            batch = [encode_preference_pair(rows[i]["prompt"], rows[i]["chosen"], rows[i]["rejected"], max_len) for i in idxs[s : s+batch_size]]
-            yield collate_batch(batch, device)
+            batch = [pairs[i] for i in idxs[s : s+batch_size]]
+            yield (*collate_batch(batch, device), epoch)
+        epoch +=1
 
+def sequence_logprob(logits: torch.Tensor, tokens: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    targets = tokens[:, 1:]
+    log_probs = F.log_softmax(logits.float(), dim=-1)
+    token_lp = log_probs.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
+    return (token_lp * mask[:, 1:].float()).sum(dim=-1)
+
+def dpo_loss(model, ref_model, c_ids, c_mk, r_ids, r_mk, beta: float = 0.1):
+    c_logits, _ = model(c_ids[:, :-1])
+    r_logits, _ = model(r_ids[:, :-1])
+
+    margin = sequence_logprob(c_logits, c_ids, c_mk) - sequence_logprob(r_logits, r_ids, r_mk)
+
+    with torch.no_grad():
+        rc_logits, _ = ref_model(c_ids[:, :-1])
+        rr_logits, _ = ref_model(r_ids[:, :-1])
+
+        ref_margin = sequence_logprob(rc_logits, c_ids, c_mk) - sequence_logprob(rr_logits, r_ids, r_mk)
+
+    delta = margin - ref_margin
+
+    loss = -F.logsigmoid(beta * delta).mean()
+    acc = (delta > 0).float().mean()
+
+    return loss, acc
 
 def main():
 
     device = "xpu"
     
     ref_model = utils.load_model_from_repo(device).to(device=device, dtype=torch.bfloat16).eval()
-    model = utils.load_model_from_repo(device)
+    ref_model.requires_grad_(False)
 
+    model = utils.load_model_from_repo(device).train()
 
+    decay = [p for p in model.parameters() if p.requires_grad and p.dim() >= 2]
+    no_decay = [p for p in mode.parameters() if p.requires_grad and p.dim() < 2]
+
+    optimizer = torch.optim.AdamW([{"params": decay, "weight_decay": 0.01}, {"params": no_decay, "weight_decay": 0.0}], lr=dpo_lr, betas=(0.0, 0.95))
+
+    it = batch_iterator(train_file, batch_size, config.context_length, device)
+
+    step = 0
+
+    while True:
+        optimizer.zero_grad(set_to_none=True)
+        step_loss, step_acc = 0.0, 0.0
+
+        for _ in range(grad_accum):
+            c_ids, c_mk, r_ids, r_mk, epoch = next(it)
+            with torch.autocast(device_type=device, dtype=torch.bfloat16):
+                loss, acc = dpo_loss(model, ref_model, c_ids, c_mk, r_ids, r_mk, beta=beta)
+                loss = loss/grad_accum
+                acc = acc/grad_accum
+            loss.backward()
+            step_loss +=loss.item()
+            step_acc += acc.item()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        optimizer.step()
+
+        if step % 50 == 0:
+            print(f"epoch {epoch} | step {step} | loss {step_loss:.4f} | acc {step_acc:.2%}")
+        if epoch >= num_epochs:
+            break
+        step += 1
+
+    torch.save({"model_state_dict": model.state_dict()}, "dpo_weights.pt")
 
 
 if __name__=="__main__":
