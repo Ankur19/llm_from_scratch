@@ -141,6 +141,11 @@ def get_lr(step: int, warmup_steps: int = 500) -> float:
     return min_lr + 0.5 * (max_lr - min_lr) * (1.0 + math.cos(math.pi * progress))
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--resume", action="store_true", help="Resume from config.model_out_path")
+    parser.add_argument("--stop_step", type=int, default=None, help="Stop cleanly at this step")
+    args = parser.parse_args()
+
     torch.manual_seed(config.seed)
     np.random.seed(config.seed)
     
@@ -173,9 +178,26 @@ def main() -> None:
     losses: list[float] = []
     start_step = 0
 
-    pbar = tqdm.tqdm(range(start_step, config.train_steps))
+    if args.resume:
+        ckpt = torch.load(config.model_out_path, map_location="cpu", weights_only=False)
+        model.load_state_dict(ckpt["model_state_dict"])
+        optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+        losses = list(ckpt.get("losses", []))
+        start_step = int(ckpt["step"]) + 1
+        del ckpt
+        print(f"Resumed from {config.model_out_path} at step {start_step}")
 
-    last_completed_step = 0
+    end_step = min(config.train_steps, args.stop_step) if args.stop_step is not None else config.train_steps
+    if start_step >= end_step:
+        print(f"Nothing to run: start_step={start_step} >= end_step={end_step}")
+        return
+
+    b_iterator = batch_iterator(
+        config.train_path, config.batch_size, config.context_length, device, config.seed + start_step
+    )
+
+    pbar = tqdm.tqdm(range(start_step, end_step), initial=start_step, total=end_step)
+    last_completed_step = start_step - 1
 
     for step in pbar:
 
