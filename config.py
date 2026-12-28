@@ -6,15 +6,15 @@ All presets for the model
 # Variables necessary for running the training pipeline
 # --- From model
 vocab_size = 50304
-context_length = 1024
+context_length = 2048
 n_heads = 16
 n_embed = 1024
 n_blocks = 24
 # --- Other
 train_path, eval_path = "pile_train.h5", "pile_dev.h5"
 model_out_path = "./transformer_weights.pt"
-batch_size = 8
-grad_accum = 8
+batch_size = 4
+grad_accum = 16
 train_steps = 20000
 eval_steps = 1000
 eval_iters = 100

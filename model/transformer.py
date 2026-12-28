@@ -49,7 +49,8 @@ class Transformer(nn.Module):
         # so that we can scale up tunable parameters in the Transformer Block.
         # Before tying weights we need to initialize the weights in embedding with std 0.02 so that they don't blow up in lm_head
         nn.init.normal_(self.embedding.token_embedding.weight, mean=0.0, std=0.02)
-        nn.init.normal_(self.embedding.position_embedding.weight, mean=0.0, std=0.02)
+        if not self.use_rope:
+            nn.init.normal_(self.embedding.position_embedding.weight, mean=0.0, std=0.02)
         self.lm_head.weight = self.embedding.token_embedding.weight
 
     def forward(self, idx: torch.Tensor, targets: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor | None]:
