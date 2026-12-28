@@ -10,11 +10,11 @@ from model.embedding import Embedding
 
 class Block(nn.Module):
 
-    def __init__(self, n_heads: int, n_embed: int, context_length: int) -> None:
+    def __init__(self, n_heads: int, n_embed: int, context_length: int, use_sdpa: bool = False, use_rope: bool = False) -> None:
 
         super().__init__()
         self.ln1 = nn.LayerNorm(n_embed)
-        self.attn = MultiHeadAttention(n_embed, n_heads, context_length, use_sdpa=True)
+        self.attn = MultiHeadAttention(n_embed, n_heads, context_length, use_sdpa, use_rope)
         self.ln2 = nn.LayerNorm(n_embed)
         self.mlp = MLP(n_embed)
 
@@ -34,10 +34,12 @@ class Transformer(nn.Module):
 
         self.context_length = context_length
         self.n_blocks = n_blocks
+        self.use_sdpa = True
+        self.use_rope = True
 
-        self.embedding = Embedding(vocab_size, context_length, n_embed)
+        self.embedding = Embedding(vocab_size, context_length, n_embed, self.use_rope)
 
-        self.attn_blocks = nn.ModuleList([Block(n_heads, n_embed, context_length) for _ in range(n_blocks)])
+        self.attn_blocks = nn.ModuleList([Block(n_heads, n_embed, context_length, self.use_sdpa, self.use_rope) for _ in range(n_blocks)])
 
         self.ln = nn.LayerNorm(n_embed)
 

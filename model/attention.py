@@ -3,6 +3,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from model.rope import precompute_rope, apply_rope
+
 class Head(nn.Module):
 
     tril: torch.Tensor
@@ -39,7 +41,7 @@ class Head(nn.Module):
 
 class MultiHeadAttention(nn.Module):
 
-    def __init__(self, n_embed: int, n_heads:int, context_length: int, use_sdpa: bool = False) -> None:
+    def __init__(self, n_embed: int, n_heads:int, context_length: int, use_sdpa: bool = False, use_rope: bool = False) -> None:
 
         super().__init__()
         
@@ -47,6 +49,13 @@ class MultiHeadAttention(nn.Module):
         self.n_heads = n_heads
         self.head_dim = n_embed // n_heads
         self.use_sdpa = use_sdpa
+        self.use_rope = use_rope
+
+        if use_rope:
+            c, s = precompute_rope(context_length, self.head_dim)
+
+            self.register_buffer("cos", c, persistent=False)
+            self.register_buffer("sin", s, persistent=False)
         
         if use_sdpa:
             self.qkv = nn.Linear(n_embed, 3 * n_embed, bias=False)
@@ -69,6 +78,9 @@ class MultiHeadAttention(nn.Module):
             # fixes exploding weights
             q = self.q_norm(q)
             k = self.k_norm(k)
+
+            q = apply_rope(q, self.cos[:, :, :T, :], self.sin[:, :, :T, :])
+            k = apply_rope(k, self.cos[:, :, :T, :], self.sin[:, :, :T, :])
 
             out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
             out = out.transpose(1, 2).contiguous().view(B, T, C)
