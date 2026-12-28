@@ -3,3 +3,4 @@ github-ssh*
 *__pycache__*
 *.pt
 *.jsonl
+*.log
